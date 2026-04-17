@@ -1,0 +1,105 @@
+# ============================================================
+# 认证授权服务业务配置
+# 支持环境变量覆盖，本地开发可直接使用默认值启动
+# ============================================================
+
+server:
+  port: ${AUTH_PORT:8081}
+  servlet:
+    context-path: /
+
+spring:
+  # 数据源配置（MySQL）
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:wasafe}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+    username: ${MYSQL_USER:wasafe}
+    password: ${MYSQL_PASSWORD:wasafe123}
+    hikari:
+      connection-timeout: 30000
+      maximum-pool-size: 10
+      minimum-idle: 5
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      connection-test-query: SELECT 1
+
+  # Redis 连接（用于会话、令牌缓存等）
+  redis:
+    host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD:redis123}
+    database: ${REDIS_DATABASE:0}
+    timeout: 3000ms
+    lettuce:
+      pool:
+        max-active: 8
+        max-idle: 8
+        min-idle: 0
+
+  # 服务健康检查
+  management:
+    endpoints:
+      web:
+        exposure:
+          include: health,info,metrics,prometheus
+    endpoint:
+      health:
+        show-details: always
+    health:
+      db:
+        enabled: true
+      redis:
+        enabled: true
+
+# MyBatis-Plus 配置
+mybatis-plus:
+  # 实体扫描，多个package用逗号或者分号分隔
+  type-aliases-package: com.wasafe.auth.entity
+  # mapper.xml 文件位置
+  mapper-locations: classpath*:/mapper/**/*.xml
+  global-config:
+    db-config:
+      # 主键类型（0: 数据库ID自增, 1: 用户输入ID, 2: 全局唯一ID（数字）, 3: 全局唯一ID（字符串））
+      id-type: ASSIGN_ID
+      # 逻辑删除配置
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+    # 刷新mapper 调试神器
+    refresh: false
+  configuration:
+    # 是否开启自动驼峰命名规则映射
+    map-underscore-to-camel-case: true
+    # 日志实现
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    # 全局地开启或关闭配置文件中的所有映射器已经配置的任何缓存
+    cache-enabled: true
+
+# JWT 配置（预留，后续实现）
+wasafe:
+  auth:
+    jwt:
+      secret: ${JWT_SECRET:wasafe-jwt-secret-key-change-in-production}
+      expiration: ${JWT_EXPIRATION:86400}
+      issuer: wasafe-auth
+    # 密码加密强度
+    bcrypt-strength: ${BCRYPT_STRENGTH:10}
+    # 登录失败锁定配置
+    login:
+      max-attempts: ${LOGIN_MAX_ATTEMPTS:5}
+      lock-duration: ${LOGIN_LOCK_DURATION:900}
+
+# 日志配置
+logging:
+  level:
+    com.wasafe: DEBUG
+    org.springframework.security: INFO
+    org.springframework.web: INFO
+    com.baomidou.mybatisplus: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+  file:
+    name: logs/wasafe-auth.log
+    max-size: 10MB
+    max-history: 7

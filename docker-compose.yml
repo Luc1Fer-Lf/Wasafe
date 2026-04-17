@@ -1,0 +1,457 @@
+# ============================================================
+# Wasafe 项目 Docker Compose 编排文件 v1.4（生产优化版）
+# 适配环境：2C4G 云服务器，仅中间件
+# 使用方式：docker compose up -d
+# ============================================================
+
+version: '3.8'
+
+networks:
+  wasafe-net:
+    name: wasafe-net
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+
+volumes:
+  mysql-data:
+  redis-data:
+  rabbitmq-data:
+  minio-data:
+  es-data:
+  nacos-data:
+
+services:
+
+  # ========== MySQL ==========
+  mysql:
+    image: mysql:8.0.33
+    container_name: wasafe-mysql
+    restart: unless-stopped
+    networks:
+      - wasafe-net
+    ports:
+      - "${MYSQL_PORT:-13306}:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root123}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-wasafe}
+      MYSQL_USER: ${MYSQL_USER:-wasafe}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-wasafe123}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-authentication-plugin=mysql_native_password
+      - --max_connections=100
+      - --innodb_buffer_pool_size=64M
+      - --performance_schema=OFF
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./docs/database-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-root123}"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 384M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ========== Redis ==========
+  redis:
+    image: redis:7.2-alpine
+    container_name: wasafe-redis
+    restart: unless-stopped
+    networks:
+      - wasafe-net
+    ports:
+      - "${REDIS_PORT:-16379}:6379"
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD:-redis123}
+      --appendonly yes
+      --maxmemory 64mb
+      --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-redis123}", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.3'
+          memory: 128M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ========== RabbitMQ ==========
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: wasafe-rabbitmq
+    restart: unless-stopped
+    networks:
+      - wasafe-net
+    ports:
+      - "${RABBITMQ_AMQP_PORT:-5672}:5672"
+      - "${RABBITMQ_MGMT_PORT:-15672}:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-wasafe}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-wasafe123}
+      RABBITMQ_DEFAULT_VHOST: /
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.3'
+          memory: 256M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ========== Nacos ==========
+  nacos:
+    image: nacos/nacos-server:v2.2.3
+    container_name: wasafe-nacos
+    restart: unless-stopped
+    networks:
+      - wasafe-net
+    ports:
+      - "${NACOS_PORT:-8848}:8848"
+      - "${NACOS_GRPC_PORT:-9848}:9848"
+      - "${NACOS_GRPCS_PORT:-9849}:9849"
+    environment:
+      MODE: standalone
+      PREFER_HOST_MODE: hostname
+      NACOS_AUTH_ENABLE: "false"
+      JVM_XMS: 192m
+      JVM_XMX: 192m
+      JVM_XMN: 64m
+    volumes:
+      - nacos-data:/home/nacos/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8848/nacos/v1/console/health/readiness"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 384M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ========== MinIO ==========
+  minio:
+    image: minio/minio:RELEASE.2025-02-28T09-55-16Z
+    container_name: wasafe-minio
+    restart: unless-stopped
+    networks:
+      - wasafe-net
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio-data:/data
+    # 低配机器建议注释健康检查，避免误杀
+    # healthcheck:
+    #   test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+    #   interval: 30s
+    #   timeout: 10s
+    #   retries: 3
+    #   start_period: 90s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.3'
+          memory: 256M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ========== Elasticsearch ==========
+  elasticsearch:
+    image: elasticsearch:8.10.4
+    container_name: wasafe-elasticsearch
+    restart: unless-stopped
+    networks:
+      - wasafe-net
+    ports:
+      - "${ES_HTTP_PORT:-9200}:9200"
+      - "${ES_TRANSPORT_PORT:-9300}:9300"
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms256m -Xmx256m"
+      bootstrap.memory_lock: "true"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=10s"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+#  # ========== 业务微服务（代码未完成，全部注释） ==========
+#  # 等第 4 周代码开发完毕、Dockerfile 编写完成后，再取消注释部署。
+#  # 注意：启动前需确保各服务的 application-docker.yml 已正确配置。
+#
+#  # ========== 业务微服务 ==========
+#
+#  # API 网关
+#  wasafe-gateway:
+#    build:
+#      context: ./wasafe-gateway
+#      dockerfile: Dockerfile
+#    image: wasafe-gateway:latest
+#    container_name: wasafe-gateway
+#    restart: unless-stopped
+#    networks:
+#      - wasafe-net
+#    ports:
+#      - "8080:8080"
+#    environment:
+#      SPRING_PROFILES_ACTIVE: docker
+#      NACOS_SERVER_ADDR: nacos:8848
+#      JAVA_OPTS: "-Xmx256m -Xms128m"
+#    depends_on:
+#      nacos:
+#        condition: service_healthy
+#    healthcheck:
+#      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+#      interval: 20s
+#      timeout: 5s
+#      retries: 5
+#      start_period: 40s
+#    deploy:
+#      resources:
+#        limits:
+#          cpus: '0.5'
+#          memory: 384m
+#    logging:
+#      driver: "json-file"
+#      options:
+#        max-size: "10m"
+#        max-file: "3"
+#
+#  # 认证授权服务
+#  wasafe-auth:
+#    build:
+#      context: ./wasafe-auth
+#      dockerfile: Dockerfile
+#    image: wasafe-auth:latest
+#    container_name: wasafe-auth
+#    restart: unless-stopped
+#    networks:
+#      - wasafe-net
+#    environment:
+#      SPRING_PROFILES_ACTIVE: docker
+#      NACOS_SERVER_ADDR: nacos:8848
+#      MYSQL_HOST: mysql
+#      REDIS_HOST: redis
+#      JAVA_OPTS: "-Xmx256m -Xms128m"
+#    depends_on:
+#      nacos:
+#        condition: service_healthy
+#      mysql:
+#        condition: service_healthy
+#      redis:
+#        condition: service_healthy
+#    healthcheck:
+#      test: ["CMD", "curl", "-f", "http://localhost:8081/actuator/health"]
+#      interval: 20s
+#      timeout: 5s
+#      retries: 5
+#      start_period: 50s
+#    deploy:
+#      resources:
+#        limits:
+#          cpus: '0.5'
+#          memory: 384m
+#    logging:
+#      driver: "json-file"
+#      options:
+#        max-size: "10m"
+#        max-file: "3"
+#
+#  # 核心业务服务
+#  wasafe-core:
+#    build:
+#      context: ./wasafe-core
+#      dockerfile: Dockerfile
+#    image: wasafe-core:latest
+#    container_name: wasafe-core
+#    restart: unless-stopped
+#    networks:
+#      - wasafe-net
+#    environment:
+#      SPRING_PROFILES_ACTIVE: docker
+#      NACOS_SERVER_ADDR: nacos:8848
+#      MYSQL_HOST: mysql
+#      REDIS_HOST: redis
+#      RABBITMQ_HOST: rabbitmq
+#      MINIO_ENDPOINT: http://minio:9000
+#      ES_URIS: http://elasticsearch:9200
+#      JAVA_OPTS: "-Xmx384m -Xms192m"
+#    depends_on:
+#      nacos:
+#        condition: service_healthy
+#      mysql:
+#        condition: service_healthy
+#      redis:
+#        condition: service_healthy
+#      rabbitmq:
+#        condition: service_healthy
+#      minio:
+#        condition: service_healthy
+#      elasticsearch:
+#        condition: service_healthy
+#    healthcheck:
+#      test: ["CMD", "curl", "-f", "http://localhost:8082/actuator/health"]
+#      interval: 20s
+#      timeout: 5s
+#      retries: 5
+#      start_period: 60s
+#    deploy:
+#      resources:
+#        limits:
+#          cpus: '1.0'
+#          memory: 512m
+#    logging:
+#      driver: "json-file"
+#      options:
+#        max-size: "10m"
+#        max-file: "3"
+#
+#  # 执行器节点（无状态，可水平扩展）
+#  wasafe-executor:
+#    build:
+#      context: ./wasafe-executor
+#      dockerfile: Dockerfile
+#    image: wasafe-executor:latest
+#    container_name: wasafe-executor
+#    restart: unless-stopped
+#    networks:
+#      - wasafe-net
+#    environment:
+#      SPRING_PROFILES_ACTIVE: docker
+#      NACOS_SERVER_ADDR: nacos:8848
+#      REDIS_HOST: redis
+#      RABBITMQ_HOST: rabbitmq
+#      MINIO_ENDPOINT: http://minio:9000
+#      CORE_SERVICE_URL: http://wasafe-core:8082
+#      JAVA_OPTS: "-Xmx256m -Xms128m"
+#    depends_on:
+#      nacos:
+#        condition: service_healthy
+#      redis:
+#        condition: service_healthy
+#      rabbitmq:
+#        condition: service_healthy
+#      minio:
+#        condition: service_healthy
+#      wasafe-core:
+#        condition: service_healthy
+#    healthcheck:
+#      test: ["CMD", "curl", "-f", "http://localhost:8083/actuator/health"]
+#      interval: 20s
+#      timeout: 5s
+#      retries: 5
+#      start_period: 60s
+#    # 水平扩展配置（可选）
+#    deploy:
+#      replicas: 1
+#      resources:
+#        limits:
+#          cpus: '0.5'
+#          memory: 384m
+#    logging:
+#      driver: "json-file"
+#      options:
+#        max-size: "10m"
+#        max-file: "3"
+#
+#  # ========== 前端 ==========
+#  wasafe-frontend:
+#    build:
+#      context: ./wasafe-frontend
+#      dockerfile: Dockerfile
+#    image: wasafe-frontend:latest
+#    container_name: wasafe-frontend
+#    restart: unless-stopped
+#    networks:
+#      - wasafe-net
+#    ports:
+#      - "80:80"
+#    depends_on:
+#      wasafe-gateway:
+#        condition: service_healthy
+#    healthcheck:
+#      test: ["CMD", "wget", "--spider", "-q", "http://localhost:80"]
+#      interval: 20s
+#      timeout: 5s
+#      retries: 3
+#      start_period: 10s
+#    deploy:
+#      resources:
+#        limits:
+#          cpus: '0.25'
+#          memory: 128m
+#    logging:
+#      driver: "json-file"
+#      options:
+#        max-size: "10m"
+#        max-file: "3"

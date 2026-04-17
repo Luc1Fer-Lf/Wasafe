@@ -1,0 +1,118 @@
+# ============================================================
+# 执行器服务业务配置
+# 支持环境变量覆盖，本地开发可直接使用默认值启动
+# ============================================================
+
+# 禁用 Web 服务，仅作为消息消费者
+spring:
+  main:
+    web-application-type: none
+    banner-mode: off
+
+  # Redis 连接（用于分布式锁、缓存等）
+  redis:
+    host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD:redis123}
+    database: ${REDIS_DATABASE:0}
+    timeout: 3000ms
+    lettuce:
+      pool:
+        max-active: 8
+        max-idle: 8
+        min-idle: 0
+
+  # RabbitMQ 连接（消费任务队列）
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:wasafe}
+    password: ${RABBITMQ_PASSWORD:wasafe123}
+    virtual-host: /
+    # 消费者配置
+    listener:
+      simple:
+        acknowledge-mode: manual
+        prefetch: 1
+        concurrency: ${EXECUTOR_CONCURRENCY:2}
+        max-concurrency: ${EXECUTOR_MAX_CONCURRENCY:5}
+    # 队列声明（如果不存在则自动创建）
+    template:
+      exchange: wasafe.task.exchange
+      routing-key: wasafe.task.routing
+      queue: wasafe.task.queue
+
+  # MinIO 连接（用于下载 Wasm 文件）
+  minio:
+    endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+    access-key: ${MINIO_ROOT_USER:minioadmin}
+    secret-key: ${MINIO_ROOT_PASSWORD:minioadmin123}
+    bucket: ${MINIO_BUCKET:wasafe-plugins}
+    secure: false
+    region: us-east-1
+
+  # 服务健康检查（通过 Actuator 端点）
+  management:
+    endpoints:
+      web:
+        exposure:
+          include: health,info,metrics,prometheus
+        # 由于禁用了 Web，需要通过 JMX 或 management.server.port 启用独立端口
+        # base-path: /actuator
+    endpoint:
+      health:
+        show-details: always
+    health:
+      redis:
+        enabled: true
+      rabbit:
+        enabled: true
+      diskspace:
+        enabled: true
+    # 可选：为管理端点启用独立端口
+    # server:
+    #   port: 8084
+
+# Wasafe 执行器配置
+wasafe:
+  executor:
+    # 核心服务回调地址
+    core-service-url: ${CORE_SERVICE_URL:http://localhost:8082}
+    # 任务处理配置
+    task:
+      # Wasm 文件下载临时目录
+      temp-dir: ${EXECUTOR_TEMP_DIR:/tmp/wasafe}
+      # 最大重试次数
+      max-retries: ${EXECUTOR_MAX_RETRIES:3}
+      # 重试间隔（秒）
+      retry-interval: ${EXECUTOR_RETRY_INTERVAL:10}
+      # 超时时间（秒）
+      timeout-seconds: ${EXECUTOR_TIMEOUT_SECONDS:300}
+    # Chicory Wasm 运行时配置
+    chicory:
+      max-memory-pages: ${CHICORY_MAX_MEMORY_PAGES:256}
+      max-table-size: ${CHICORY_MAX_TABLE_SIZE:256}
+      max-globals: ${CHICORY_MAX_GLOBALS:256}
+      max-args: ${CHICORY_MAX_ARGS:16}
+      # 宿主函数注入开关
+      host-function-enabled: true
+    # 资源限制
+    resource:
+      max-memory-mb: ${EXECUTOR_MAX_MEMORY_MB:256}
+      max-cpu-cores: ${EXECUTOR_MAX_CPU_CORES:1}
+      max-threads: ${EXECUTOR_MAX_THREADS:2}
+
+# 日志配置
+logging:
+  level:
+    com.wasafe: DEBUG
+    org.springframework.amqp: INFO
+    io.minio: INFO
+    org.chicory: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+  file:
+    name: logs/wasafe-executor.log
+    max-size: 10MB
+    max-history: 7

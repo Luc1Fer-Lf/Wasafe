@@ -1,0 +1,117 @@
+# ============================================================
+# 网关服务业务配置
+# 支持环境变量覆盖，本地开发可直接使用默认值启动
+# ============================================================
+
+server:
+  port: ${GATEWAY_PORT:8080}
+  forward-headers-strategy: framework
+
+spring:
+  # 服务发现配置（从 Nacos 获取服务列表）
+  cloud:
+    gateway:
+      discovery:
+        locator:
+          enabled: true
+          lower-case-service-id: true
+      # 静态路由定义（优先级高于动态发现）
+      routes:
+        # 认证授权服务路由
+        - id: wasafe-auth
+          uri: lb://wasafe-auth
+          predicates:
+            - Path=/api/auth/**
+          filters:
+            - StripPrefix=1
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                key-resolver: "#{@remoteAddrKeyResolver}"
+        # 核心业务服务路由（插件管理）
+        - id: wasafe-core-plugins
+          uri: lb://wasafe-core
+          predicates:
+            - Path=/api/plugins/**
+          filters:
+            - StripPrefix=1
+        # 核心业务服务路由（执行管理）
+        - id: wasafe-core-executions
+          uri: lb://wasafe-core
+          predicates:
+            - Path=/api/executions/**
+          filters:
+            - StripPrefix=1
+        # 核心业务服务路由（测试接口）
+        - id: wasafe-core-test
+          uri: lb://wasafe-core
+          predicates:
+            - Path=/api/test/**
+          filters:
+            - StripPrefix=1
+        # 前端静态资源路由（预留）
+        - id: wasafe-frontend
+          uri: http://localhost:80
+          predicates:
+            - Path=/**
+      # 全局过滤器配置
+      default-filters:
+        - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials
+      # 跨域配置（开发环境宽松）
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowed-origins: "*"
+            allowed-methods: "*"
+            allowed-headers: "*"
+            allow-credentials: true
+            max-age: 3600
+
+  # Redis 连接（用于限流、会话等）
+  redis:
+    host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD:redis123}
+    database: ${REDIS_DATABASE:0}
+    timeout: 3000ms
+    lettuce:
+      pool:
+        max-active: 8
+        max-idle: 8
+        min-idle: 0
+
+  # 服务健康检查
+  management:
+    endpoints:
+      web:
+        exposure:
+          include: health,info,metrics,prometheus
+    endpoint:
+      health:
+        show-details: always
+    health:
+      redis:
+        enabled: true
+
+# 日志配置
+logging:
+  level:
+    com.wasafe: DEBUG
+    org.springframework.cloud.gateway: INFO
+    org.springframework.web: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+  file:
+    name: logs/wasafe-gateway.log
+    max-size: 10MB
+    max-history: 7
+
+# 网关特定配置
+wasafe:
+  gateway:
+    # 请求日志开关
+    request-log: ${GATEWAY_REQUEST_LOG:true}
+    # 限流开关
+    rate-limit-enabled: ${GATEWAY_RATE_LIMIT_ENABLED:true}

@@ -1,0 +1,159 @@
+# ============================================================
+# 核心业务服务业务配置
+# 支持环境变量覆盖，本地开发可直接使用默认值启动
+# ============================================================
+
+server:
+  port: ${CORE_PORT:8082}
+  servlet:
+    context-path: /
+
+spring:
+  # 数据源配置（MySQL）
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:wasafe}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+    username: ${MYSQL_USER:wasafe}
+    password: ${MYSQL_PASSWORD:wasafe123}
+    hikari:
+      connection-timeout: 30000
+      maximum-pool-size: 15
+      minimum-idle: 5
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      connection-test-query: SELECT 1
+
+  # Redis 连接（用于缓存、分布式锁等）
+  redis:
+    host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD:redis123}
+    database: ${REDIS_DATABASE:0}
+    timeout: 3000ms
+    lettuce:
+      pool:
+        max-active: 10
+        max-idle: 8
+        min-idle: 0
+
+  # RabbitMQ 连接（用于任务队列）
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:wasafe}
+    password: ${RABBITMQ_PASSWORD:wasafe123}
+    virtual-host: /
+    # 确认机制
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener:
+      simple:
+        acknowledge-mode: manual
+        prefetch: 1
+        concurrency: 2
+        max-concurrency: 5
+    # 队列声明（如果不存在则自动创建）
+    template:
+      exchange: wasafe.task.exchange
+      routing-key: wasafe.task.routing
+      queue: wasafe.task.queue
+
+  # Elasticsearch 连接（用于执行日志）
+  elasticsearch:
+    uris: ${ES_URIS:http://localhost:9200}
+    # 安全配置（默认禁用）
+    username: ${ES_USERNAME:}
+    password: ${ES_PASSWORD:}
+    connection-timeout: 3000
+    socket-timeout: 5000
+
+  # MinIO 连接（用于 Wasm 文件存储）
+  minio:
+    endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+    access-key: ${MINIO_ROOT_USER:minioadmin}
+    secret-key: ${MINIO_ROOT_PASSWORD:minioadmin123}
+    bucket: ${MINIO_BUCKET:wasafe-plugins}
+    secure: false
+    region: us-east-1
+
+  # 服务健康检查
+  management:
+    endpoints:
+      web:
+        exposure:
+          include: health,info,metrics,prometheus
+    endpoint:
+      health:
+        show-details: always
+    health:
+      db:
+        enabled: true
+      redis:
+        enabled: true
+      rabbit:
+        enabled: true
+      elasticsearch:
+        enabled: true
+      diskspace:
+        enabled: true
+
+# MyBatis-Plus 配置
+mybatis-plus:
+  type-aliases-package: com.wasafe.core.entity
+  mapper-locations: classpath*:/mapper/**/*.xml
+  global-config:
+    db-config:
+      id-type: ASSIGN_ID
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+    refresh: false
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    cache-enabled: true
+
+# Wasafe 核心业务配置
+wasafe:
+  core:
+    # 插件存储配置
+    plugin:
+      storage:
+        bucket: ${MINIO_BUCKET:wasafe-plugins}
+        prefix: plugins/
+        max-size-mb: ${PLUGIN_MAX_SIZE_MB:50}
+      # 执行队列配置
+    execution:
+      queue:
+        name: wasafe.task.queue
+        exchange: wasafe.task.exchange
+        routing-key: wasafe.task.routing
+        # 消费者并发数
+        consumer-concurrency: ${EXECUTION_CONSUMER_CONCURRENCY:2}
+      # 任务超时（秒）
+      timeout-seconds: ${EXECUTION_TIMEOUT_SECONDS:300}
+      # 回调地址（用于 executor 回调）
+      callback-url: ${CORE_CALLBACK_URL:http://localhost:8082/api/internal/execution/callback}
+    # Chicory Wasm 运行时配置
+    chicory:
+      max-memory-pages: ${CHICORY_MAX_MEMORY_PAGES:256}
+      max-table-size: ${CHICORY_MAX_TABLE_SIZE:256}
+      max-globals: ${CHICORY_MAX_GLOBALS:256}
+      max-args: ${CHICORY_MAX_ARGS:16}
+
+# 日志配置
+logging:
+  level:
+    com.wasafe: DEBUG
+    org.springframework.web: INFO
+    com.baomidou.mybatisplus: INFO
+    org.springframework.amqp: INFO
+    io.minio: INFO
+    org.elasticsearch: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+  file:
+    name: logs/wasafe-core.log
+    max-size: 10MB
+    max-history: 7
